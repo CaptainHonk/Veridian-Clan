@@ -10,14 +10,18 @@ import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JTextField;
 import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 import net.runelite.client.ui.ColorScheme;
@@ -37,6 +41,17 @@ class VeridianPanel extends PluginPanel
 	private final JLabel footer = new JLabel();
 	private final JButton refresh = new JButton("Refresh");
 	private final Timer ticker;
+	private final Actions actions;
+
+	/** What the panel's buttons ask the plugin to do. */
+	interface Actions
+	{
+		void refresh();
+
+		void pair(String code);
+
+		void claim(Lookup.Bounty bounty);
+	}
 
 	// last good result, kept on screen through failed refreshes
 	private String rsn;
@@ -45,9 +60,22 @@ class VeridianPanel extends PluginPanel
 	private String problem;
 	private boolean loading;
 
-	VeridianPanel(Runnable onRefresh)
+	// pairing with Discord, and claims sent this session (bounty id -> line shown under it)
+	private String pairedName;
+	private String pairMessage;
+	private Color pairMessageColor;
+	private boolean pairing;
+	private final Map<Integer, String> claimText = new HashMap<>();
+	private final Map<Integer, Color> claimColor = new HashMap<>();
+	private final Map<Integer, Long> claimAt = new HashMap<>();
+	/** A finished claim's line here gives way to the clan server's copy after this long. */
+	private static final long LOCAL_CLAIM_MS = 3 * 60_000;
+	private final JTextField codeField = new JTextField();
+
+	VeridianPanel(Actions actions)
 	{
 		super(true); // scrolls when the bounty list runs long
+		this.actions = actions;
 		setLayout(new BorderLayout());
 		setBackground(ColorScheme.DARK_GRAY_COLOR);
 		setBorder(new EmptyBorder(10, 10, 10, 10));
@@ -79,7 +107,9 @@ class VeridianPanel extends PluginPanel
 		footer.setFont(FontManager.getRunescapeSmallFont());
 		footer.setForeground(ColorScheme.LIGHT_GRAY_COLOR.darker());
 		refresh.setFocusable(false);
-		refresh.addActionListener(e -> onRefresh.run());
+		refresh.addActionListener(e -> actions.refresh());
+		codeField.setColumns(9);
+		codeField.addActionListener(e -> submitCode());
 		bottom.add(footer, BorderLayout.CENTER);
 		bottom.add(refresh, BorderLayout.SOUTH);
 		add(bottom, BorderLayout.SOUTH);
@@ -146,7 +176,65 @@ class VeridianPanel extends PluginPanel
 		this.ingameTitle = ingameTitle;
 		this.problem = null;
 		this.loading = false;
+		for (Lookup.Bounty b : lookup.bounties())
+		{
+			// once the server has the claim, its state wins over the line left by the Claim button
+			if (b.id != null && b.mine != null && ("pending".equals(b.mine.status) || "approved".equals(b.mine.status)) && !claimBusy(b.id))
+			{
+				clearClaimState(b.id);
+			}
+		}
 		render();
+	}
+
+	/** name: who the plugin is paired with, or null when it isn't. */
+	void setPaired(String name)
+	{
+		pairedName = name;
+		pairing = false;
+		if (name != null)
+		{
+			codeField.setText("");
+			pairMessage = null;
+		}
+		redraw();
+	}
+
+	void setPairMessage(String message, boolean bad)
+	{
+		pairing = false;
+		pairMessage = message;
+		pairMessageColor = bad ? WARN : ColorScheme.LIGHT_GRAY_COLOR;
+		redraw();
+	}
+
+	/** The line under one bounty after Claim. White while sending; any colour but WARN hides its Claim button. */
+	void setClaimState(int bounty, String text, Color color)
+	{
+		claimText.put(bounty, text);
+		claimColor.put(bounty, color);
+		claimAt.put(bounty, System.currentTimeMillis());
+		redraw();
+	}
+
+	private void redraw()
+	{
+		if (last != null)
+		{
+			render();
+		}
+	}
+
+	private void submitCode()
+	{
+		String code = codeField.getText().trim();
+		if (!code.isEmpty() && !pairing)
+		{
+			pairing = true;
+			pairMessage = null;
+			actions.pair(code);
+			redraw();
+		}
 	}
 
 	void setIngameTitle(String title)
@@ -174,6 +262,11 @@ class VeridianPanel extends PluginPanel
 		}
 		body.add(Box.createVerticalStrut(10));
 		body.add(bountyCard());
+		if (pairedName == null)
+		{
+			body.add(Box.createVerticalStrut(10));
+			body.add(pairCard());
+		}
 		refresh.setVisible(true);
 		renderFooter();
 		revalidate();
@@ -203,11 +296,6 @@ class VeridianPanel extends PluginPanel
 			if (p.nextMin != null && p.total != null)
 			{
 				s.append("<br>").append(fmt(Math.max(0, p.nextMin - p.total))).append(" to go");
-			}
-			String on = day(p.nextOn);
-			if (on != null)
-			{
-				s.append("<br>").append(on).append(" from tenure alone");
 			}
 			card.add(text(s.toString(), ColorScheme.LIGHT_GRAY_COLOR));
 		}
@@ -257,6 +345,106 @@ class VeridianPanel extends PluginPanel
 			{
 				card.add(text(esc(b.details).replace("\n", "<br>"), ColorScheme.LIGHT_GRAY_COLOR));
 			}
+			addClaimState(card, b);
+		}
+		return card;
+	}
+
+	private void clearClaimState(int bounty)
+	{
+		claimText.remove(bounty);
+		claimColor.remove(bounty);
+		claimAt.remove(bounty);
+	}
+
+	/** The line and button under one bounty: the Claim button's own result first, then the server's. */
+	private void addClaimState(JPanel card, Lookup.Bounty b)
+	{
+		if (b.id == null)
+		{
+			return;
+		}
+		if (claimText.containsKey(b.id) && !claimBusy(b.id)
+			&& System.currentTimeMillis() - claimAt.getOrDefault(b.id, 0L) > LOCAL_CLAIM_MS)
+		{
+			clearClaimState(b.id);
+		}
+		String line = claimText.get(b.id);
+		Color color = claimColor.getOrDefault(b.id, ColorScheme.LIGHT_GRAY_COLOR);
+		boolean canClaim = line == null || WARN.equals(color);
+		if (line == null && b.mine != null)
+		{
+			if ("pending".equals(b.mine.status))
+			{
+				line = "Claim submitted!";
+				color = GREEN;
+				canClaim = false;
+			}
+			else if ("approved".equals(b.mine.status))
+			{
+				line = "Claim approved.";
+				color = GREEN;
+				canClaim = false;
+			}
+			else if ("denied".equals(b.mine.status))
+			{
+				line = b.mine.reason == null || b.mine.reason.isEmpty() ? "Claim denied." : "Claim denied: " + b.mine.reason;
+				color = WARN;
+			}
+		}
+		if (line != null)
+		{
+			card.add(text(esc(line), color));
+		}
+		if (pairedName != null && canClaim)
+		{
+			card.add(Box.createVerticalStrut(4));
+			JButton claim = new JButton("Claim");
+			claim.setFocusable(false);
+			claim.setAlignmentX(Component.LEFT_ALIGNMENT);
+			claim.addActionListener(e -> confirmClaim(b));
+			card.add(claim);
+		}
+	}
+
+	/** The Claim button's screenshot or upload is still under way (shown in white). */
+	private boolean claimBusy(int bounty)
+	{
+		return Color.WHITE.equals(claimColor.get(bounty));
+	}
+
+	private void confirmClaim(Lookup.Bounty b)
+	{
+		int answer = JOptionPane.showConfirmDialog(this,
+			"Send a screenshot of the game to staff as the claim for \"" + b.task + "\"?",
+			"Claim bounty", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+		if (answer == JOptionPane.YES_OPTION)
+		{
+			actions.claim(b);
+		}
+	}
+
+	private JPanel pairCard()
+	{
+		JPanel card = card();
+		card.add(small("Discord"));
+		card.add(text("Pair to claim bounties. Code from /plugin in Discord.", ColorScheme.LIGHT_GRAY_COLOR));
+		card.add(Box.createVerticalStrut(4));
+		JPanel row = new JPanel(new BorderLayout(4, 0));
+		row.setOpaque(false);
+		row.setAlignmentX(Component.LEFT_ALIGNMENT);
+		JButton pair = new JButton(pairing ? "…" : "Pair");
+		pair.setFocusable(false);
+		pair.setEnabled(!pairing);
+		pair.addActionListener(e -> submitCode());
+		row.add(codeField, BorderLayout.CENTER);
+		row.add(pair, BorderLayout.EAST);
+		row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
+		card.add(row);
+		if (pairMessage != null)
+		{
+			card.add(Box.createVerticalStrut(4));
+			card.add(text(esc(pairMessage), pairMessageColor));
 		}
 		return card;
 	}

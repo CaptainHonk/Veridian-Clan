@@ -14,6 +14,16 @@ class Lookup
 	Player player;
 	List<Rank> ladder;
 	List<Bounty> bounties;
+	/** Who the plugin is paired with; only sent when the plugin sent its key. */
+	Paired paired;
+	/** True when the key the plugin sent is no longer valid. */
+	Boolean pairLost;
+
+	static class Paired
+	{
+		String name;
+		String rsn;
+	}
 
 	static class Player
 	{
@@ -45,6 +55,14 @@ class Lookup
 		Integer slots;
 		Integer left;
 		String posted;
+		/** This player's latest claim on it; only sent when the plugin is paired. */
+		Claim mine;
+	}
+
+	static class Claim
+	{
+		String status;
+		String reason;
 	}
 
 	List<Rank> ladder()
