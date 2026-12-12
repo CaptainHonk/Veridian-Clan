@@ -87,6 +87,8 @@ public class VeridianPlugin extends Plugin implements VeridianPanel.Actions
 	private volatile String rsn;
 	private volatile String ingameTitle;
 	private volatile long lastLookup;
+	/** Character and card version on screen, so an unchanged card isn't downloaded again. */
+	private volatile String cardKey;
 
 	@Override
 	protected void startUp()
@@ -106,6 +108,7 @@ public class VeridianPlugin extends Plugin implements VeridianPanel.Actions
 		rsn = null;
 		ingameTitle = null;
 		lastLookup = 0;
+		cardKey = null;
 	}
 
 	@Override
@@ -224,6 +227,7 @@ public class VeridianPlugin extends Plugin implements VeridianPanel.Actions
 						p.show(name, result, ingameTitle);
 					}
 				});
+				loadCard(p, name, result.card);
 			},
 			problem -> SwingUtilities.invokeLater(() ->
 			{
@@ -232,6 +236,31 @@ public class VeridianPlugin extends Plugin implements VeridianPanel.Actions
 					p.showProblem(problem.message);
 				}
 			}));
+	}
+
+	/** Fetches the renown card picture when its version changed. Http thread. */
+	private void loadCard(VeridianPanel p, String name, String version)
+	{
+		String key = name + "\n" + version;
+		if (key.equals(cardKey))
+		{
+			return;
+		}
+		cardKey = key;
+		if (version == null)
+		{
+			SwingUtilities.invokeLater(() -> p.setCard(null, null));
+			return;
+		}
+		api.card(name, version,
+			image -> SwingUtilities.invokeLater(() ->
+			{
+				if (name.equals(rsn))
+				{
+					p.setCard(name, image);
+				}
+			}),
+			problem -> cardKey = null); // try again on the next lookup
 	}
 
 	// ------------------------------------------------------------------ pairing

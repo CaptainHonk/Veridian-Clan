@@ -3,7 +3,10 @@ package com.veridian;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import javax.imageio.ImageIO;
 import java.util.function.Consumer;
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -114,6 +117,41 @@ class VeridianClient
 	{
 		HttpUrl url = BASE.newBuilder().addPathSegment("claim").addPathSegment(String.valueOf(job)).build();
 		send(withKey(new Request.Builder().url(url), token).build(), ClaimStatus.class, done, failed);
+	}
+
+	/** The renown card picture for one character. */
+	void card(String rsn, String version, Consumer<BufferedImage> done, Consumer<Problem> failed)
+	{
+		HttpUrl url = BASE.newBuilder().addPathSegment("card")
+			.addQueryParameter("rsn", rsn).addQueryParameter("v", version).build();
+		http.newCall(new Request.Builder().url(url).build()).enqueue(new Callback()
+		{
+			@Override
+			public void onFailure(Call call, IOException e)
+			{
+				failed.accept(new Problem("Veridian server unreachable.", false));
+			}
+
+			@Override
+			public void onResponse(Call call, Response response)
+			{
+				try (ResponseBody body = response.body())
+				{
+					BufferedImage image = response.isSuccessful() && body != null
+						? ImageIO.read(new ByteArrayInputStream(body.bytes())) : null;
+					if (image == null)
+					{
+						failed.accept(new Problem("No renown card.", false));
+						return;
+					}
+					done.accept(image);
+				}
+				catch (IOException e)
+				{
+					failed.accept(new Problem("Renown card unreadable.", false));
+				}
+			}
+		});
 	}
 
 	// ------------------------------------------------------------------ plumbing

@@ -16,6 +16,8 @@ class Lookup
 	List<Bounty> bounties;
 	/** Who the plugin is paired with; only sent when the plugin sent its key. */
 	Paired paired;
+	/** Version of this player's renown card picture, or null when the clan bot hasn't drawn one. */
+	String card;
 	/** True when the key the plugin sent is no longer valid. */
 	Boolean pairLost;
 

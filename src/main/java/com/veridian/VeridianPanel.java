@@ -2,6 +2,7 @@ package com.veridian;
 
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.image.BufferedImage;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Font;
@@ -71,6 +72,8 @@ class VeridianPanel extends PluginPanel
 	/** A finished claim's line here gives way to the clan server's copy after this long. */
 	private static final long LOCAL_CLAIM_MS = 3 * 60_000;
 	private final JTextField codeField = new JTextField();
+	private BufferedImage cardImage;
+	private String cardRsn;
 
 	VeridianPanel(Actions actions)
 	{
@@ -237,6 +240,14 @@ class VeridianPanel extends PluginPanel
 		}
 	}
 
+	/** The renown card picture for one character, or null to show the plain rank text instead. */
+	void setCard(String rsn, BufferedImage image)
+	{
+		cardRsn = rsn;
+		cardImage = image;
+		redraw();
+	}
+
 	void setIngameTitle(String title)
 	{
 		ingameTitle = title;
@@ -258,7 +269,13 @@ class VeridianPanel extends PluginPanel
 		}
 		else
 		{
-			body.add(rankCard(p));
+			boolean withCard = cardImage != null && rsn != null && rsn.equals(cardRsn);
+			if (withCard)
+			{
+				body.add(new CardView(cardImage));
+				body.add(Box.createVerticalStrut(10));
+			}
+			body.add(rankCard(p, !withCard));
 		}
 		body.add(Box.createVerticalStrut(10));
 		body.add(bountyCard());
@@ -273,15 +290,19 @@ class VeridianPanel extends PluginPanel
 		repaint();
 	}
 
-	private JPanel rankCard(Lookup.Player p)
+	/** headline: rank and total renown, left out when the renown card above already shows them. */
+	private JPanel rankCard(Lookup.Player p, boolean headline)
 	{
 		JPanel card = card();
-		card.add(small("Rank"));
-		JLabel rank = new JLabel(p.rank == null ? "Unranked" : p.rank);
-		rank.setFont(FontManager.getRunescapeBoldFont().deriveFont(18f));
-		rank.setForeground(GREEN);
-		card.add(rank);
-		card.add(text("<b>" + fmt(p.total) + "</b> renown", Color.WHITE));
+		if (headline)
+		{
+			card.add(small("Rank"));
+			JLabel rank = new JLabel(p.rank == null ? "Unranked" : p.rank);
+			rank.setFont(FontManager.getRunescapeBoldFont().deriveFont(18f));
+			rank.setForeground(GREEN);
+			card.add(rank);
+			card.add(text("<b>" + fmt(p.total) + "</b> renown", Color.WHITE));
+		}
 		card.add(text("Tenure " + fmt(p.tenure) + " · Earned " + fmt(p.earned), ColorScheme.LIGHT_GRAY_COLOR));
 
 		card.add(Box.createVerticalStrut(8));
