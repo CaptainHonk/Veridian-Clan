@@ -49,6 +49,7 @@ public class VeridianPlugin extends Plugin implements VeridianPanel.Actions
 	private static final int PNG_LIMIT = 7_500_000;
 	private static final long CLAIM_POLL_MS = 3_000;
 	private static final int CLAIM_POLLS = 40;
+	private static final long CLAIM_SEEN_MS = 30_000;
 	private static final Color SENT = new Color(0x4C, 0xC9, 0x6A);
 
 	/** Name of the clan in game. In-game ranks from any other clan are ignored. */
@@ -422,6 +423,8 @@ public class VeridianPlugin extends Plugin implements VeridianPanel.Actions
 				if ("done".equals(status.status))
 				{
 					SwingUtilities.invokeLater(() -> p.setClaimState(id, "Claim submitted!", SENT));
+					// look again once the clan server has the claim, so a quick deny shows without waiting for the timer
+					executor.schedule(this::refreshOnTimer, CLAIM_SEEN_MS, TimeUnit.MILLISECONDS);
 				}
 				else if ("failed".equals(status.status) || "unknown".equals(status.status))
 				{

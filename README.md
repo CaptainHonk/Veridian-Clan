@@ -3,10 +3,11 @@
 RuneLite plugin for members of the Veridian clan. A sidebar panel shows:
 
 - the member's renown card, drawn by the clan bot
-- clan rank and renown (tenure and earned)
+- clan rank and renown
 - the next rank and renown still needed
 - the in-game clan rank, flagged when a promotion is due
 - open renown bounties, each with a Claim button once the plugin is paired with Discord
+- upcoming clan events, in the computer's own time zone
 
 ## Pairing
 

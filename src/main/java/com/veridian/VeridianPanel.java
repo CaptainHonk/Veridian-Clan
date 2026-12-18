@@ -8,7 +8,10 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.image.BufferedImage;
 import java.text.NumberFormat;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.HashMap;
@@ -279,6 +282,8 @@ class VeridianPanel extends PluginPanel
 		}
 		body.add(Box.createVerticalStrut(10));
 		body.add(bountyCard());
+		body.add(Box.createVerticalStrut(10));
+		body.add(eventCard());
 		if (pairedName == null)
 		{
 			body.add(Box.createVerticalStrut(10));
@@ -302,10 +307,8 @@ class VeridianPanel extends PluginPanel
 			rank.setForeground(GREEN);
 			card.add(rank);
 			card.add(text("<b>" + fmt(p.total) + "</b> renown", Color.WHITE));
+			card.add(Box.createVerticalStrut(8));
 		}
-		card.add(text("Tenure " + fmt(p.tenure) + " · Earned " + fmt(p.earned), ColorScheme.LIGHT_GRAY_COLOR));
-
-		card.add(Box.createVerticalStrut(8));
 		if (p.next == null)
 		{
 			card.add(text("Top rank reached.", ColorScheme.LIGHT_GRAY_COLOR));
@@ -355,20 +358,91 @@ class VeridianPanel extends PluginPanel
 				card.add(Box.createVerticalStrut(8));
 			}
 			first = false;
-			card.add(text("<b>" + esc(b.task) + "</b>", Color.WHITE));
-			String line = "+" + fmt(b.renown) + " renown";
-			if (b.slots != null && b.slots > 1 && b.left != null)
+			// already approved for this player: tagged, details folded away so it isn't done twice
+			boolean done = b.mine != null && "approved".equals(b.mine.status);
+			card.add(text("<b>" + esc(b.task) + "</b>", done ? ColorScheme.LIGHT_GRAY_COLOR : Color.WHITE));
+			String line = (done ? "Done · " : "") + "+" + fmt(b.renown) + " renown";
+			if (!done && b.slots != null && b.slots > 1 && b.left != null)
 			{
 				line += " · " + b.left + " of " + b.slots + " spots left";
 			}
 			card.add(text(line, GREEN));
-			if (b.details != null && !b.details.isEmpty())
+			if (!done && b.details != null && !b.details.isEmpty())
 			{
 				card.add(text(esc(b.details).replace("\n", "<br>"), ColorScheme.LIGHT_GRAY_COLOR));
 			}
 			addClaimState(card, b);
 		}
 		return card;
+	}
+
+	private static final DateTimeFormatter EVENT_DAY = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.ENGLISH);
+	private static final DateTimeFormatter EVENT_TIME = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH);
+	private static final long LONG_EVENT_MS = 12L * 60 * 60 * 1000; // bingos and competitions also show when they end
+
+	private JPanel eventCard()
+	{
+		JPanel card = card();
+		card.add(small("Upcoming events"));
+		long now = System.currentTimeMillis();
+		boolean first = true;
+		for (Lookup.Event e : last.events())
+		{
+			if (e.start == null || e.end == null || e.end <= now)
+			{
+				continue;
+			}
+			if (!first)
+			{
+				card.add(Box.createVerticalStrut(8));
+			}
+			first = false;
+			card.add(text("<b>" + esc(e.title) + "</b>", Color.WHITE));
+			String when;
+			if (e.start <= now)
+			{
+				when = "Happening now · ends " + eventTime(e.end, now);
+				card.add(text(when, GREEN));
+			}
+			else
+			{
+				when = eventTime(e.start, now);
+				if (e.end - e.start >= LONG_EVENT_MS)
+				{
+					when += "<br>Ends " + eventTime(e.end, now);
+				}
+				card.add(text(when, ColorScheme.LIGHT_GRAY_COLOR));
+			}
+			StringBuilder more = new StringBuilder();
+			if (e.host != null && !e.host.isEmpty())
+			{
+				more.append("Hosted by ").append(esc(e.host));
+			}
+			if (e.renown != null && e.renown > 0)
+			{
+				more.append(more.length() > 0 ? " · " : "").append("+").append(fmt(e.renown)).append(" renown");
+			}
+			if (more.length() > 0)
+			{
+				card.add(text(more.toString(), ColorScheme.LIGHT_GRAY_COLOR));
+			}
+		}
+		if (first)
+		{
+			card.add(text("None scheduled.", ColorScheme.LIGHT_GRAY_COLOR));
+		}
+		return card;
+	}
+
+	/** "Today 7:00 PM", "Tomorrow 1:30 AM" or "Sat, Dec 19 7:00 PM", in this computer's time zone. */
+	private static String eventTime(long at, long now)
+	{
+		ZoneId zone = ZoneId.systemDefault();
+		ZonedDateTime t = Instant.ofEpochMilli(at).atZone(zone);
+		LocalDate today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate();
+		LocalDate day = t.toLocalDate();
+		String d = day.equals(today) ? "Today" : day.equals(today.plusDays(1)) ? "Tomorrow" : t.format(EVENT_DAY);
+		return d + " " + t.format(EVENT_TIME);
 	}
 
 	private void clearClaimState(int bounty)
@@ -385,8 +459,10 @@ class VeridianPanel extends PluginPanel
 		{
 			return;
 		}
+		// the plugin's own line gives way once the server has the claim, so a deny shows (and Claim returns) right away
+		boolean serverHasIt = b.mine != null && ("pending".equals(b.mine.status) || "approved".equals(b.mine.status));
 		if (claimText.containsKey(b.id) && !claimBusy(b.id)
-			&& System.currentTimeMillis() - claimAt.getOrDefault(b.id, 0L) > LOCAL_CLAIM_MS)
+			&& (serverHasIt || System.currentTimeMillis() - claimAt.getOrDefault(b.id, 0L) > LOCAL_CLAIM_MS))
 		{
 			clearClaimState(b.id);
 		}
@@ -403,9 +479,7 @@ class VeridianPanel extends PluginPanel
 			}
 			else if ("approved".equals(b.mine.status))
 			{
-				line = "Claim approved.";
-				color = GREEN;
-				canClaim = false;
+				canClaim = false; // the "Done" tag on the title says it
 			}
 			else if ("denied".equals(b.mine.status))
 			{

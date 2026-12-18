@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * What the Veridian server sends back for one character: their renown and rank, the rank ladder,
- * and the open bounties. Filled in by Gson.
+ * the open bounties and the upcoming clan events. Filled in by Gson.
  */
 class Lookup
 {
@@ -14,6 +14,7 @@ class Lookup
 	Player player;
 	List<Rank> ladder;
 	List<Bounty> bounties;
+	List<Event> events;
 	/** Who the plugin is paired with; only sent when the plugin sent its key. */
 	Paired paired;
 	/** Version of this player's renown card picture, or null when the clan bot hasn't drawn one. */
@@ -61,6 +62,17 @@ class Lookup
 		Claim mine;
 	}
 
+	static class Event
+	{
+		Integer id;
+		String title;
+		/** Start and end, in epoch milliseconds. */
+		Long start;
+		Long end;
+		String host;
+		Integer renown;
+	}
+
 	static class Claim
 	{
 		String status;
@@ -75,6 +87,11 @@ class Lookup
 	List<Bounty> bounties()
 	{
 		return bounties == null ? Collections.emptyList() : bounties;
+	}
+
+	List<Event> events()
+	{
+		return events == null ? Collections.emptyList() : events;
 	}
 
 	/** Position of a rank on the ladder by name or in-game title, or -1. */
